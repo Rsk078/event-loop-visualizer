@@ -338,7 +338,7 @@ function simulate(src,mode){
   case 'await':warn('await only works as its own statement or in const x = await …');return;
   default:warn(`Skipped: ${short(e.src||'')}`);return}}
  const drain=()=>{if(!S.nt.length&&!S.mt.length)return;micro=true;
-  snap(node?'The call stack is empty, so Node empties the nextTick queue, then the microtask queue':'The call stack is empty, so the microtask queue is emptied before anything else','mt','Microtasks always run as soon as the call stack empties, before the event loop moves on. New microtasks added while this happens also run now. That is why a promise callback queued inside a timer runs before the next timer.');
+  snap(node?(S.nt.length?'The call stack is empty, so Node empties the nextTick queue first, then the microtask queue':'The call stack is empty, so Node empties the microtask queue (the nextTick queue is empty)'):'The call stack is empty, so the microtask queue is emptied before anything else',node&&S.nt.length?'nt':'mt','Microtasks always run as soon as the call stack empties, before the event loop moves on. New microtasks added while this happens also run now. That is why a promise callback queued inside a timer runs before the next timer.');
   while(S.nt.length||S.mt.length){while(S.nt.length)S.nt.shift().run();while(S.mt.length)S.mt.shift().run()}
   micro=false};
  function nodeLoop(){clock=Math.max(clock,1);let it=0;if(S.imm.length&&S.timers.some(t=>t.due<=1))warn('setTimeout(…, 0) and setImmediate were both queued from the main file. Real Node may run them in either order; this shows the timer first');const any=()=>S.timers.length||S.imm.length||S.io.length;
@@ -424,6 +424,7 @@ console.log('sync');
 
 fs.readFile(__filename, () => {
   setTimeout(() => console.log('timeout'), 0);
+  Promise.resolve().then(() => console.log('promise'));
   setImmediate(() => console.log('immediate'));
   process.nextTick(() => console.log('nextTick'));
 });
