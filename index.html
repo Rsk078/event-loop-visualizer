@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Event loop visualizer</title>
-<meta name="claude:search" content="An interactive JavaScript event loop visualizer. Paste or pick a code snippet, choose Node or browser, and step through it to watch the call stack, the nextTick and microtask queues, timers, setImmediate and animation frames, with each phase of the loop lighting up on a ring diagram. It prints the console output in order, and a second tab runs the same code in the real browser engine and records every queued and executed callback with timings. Similar to Loupe or JS Visualizer 9000.">
+<meta name="claude:search" content="An interactive JavaScript event loop visualizer. Paste or pick a code snippet, choose Node or browser, and step through it to watch the call stack, the nextTick and microtask queues, timers, setImmediate and animation frames, with each phase of the loop lighting up on a ring diagram. Each step says what happened and why. It prints the console output in order, and a second tab runs the same code in the real browser engine and records every queued and executed callback with timings. Similar to Loupe or JS Visualizer 9000.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
 <style>
@@ -59,7 +59,9 @@ svg{display:block;width:100%;max-width:520px;margin:4px auto 0;height:auto}
 #ctr.on .clk{fill:var(--yi)!important}
 .msgbox{border-top:3px solid var(--ink);padding-top:12px;margin-top:8px}
 #count{font-size:13px;color:var(--mute);font-weight:700}
-#msg{font-size:19px;line-height:1.4;font-weight:600;margin-top:4px;min-height:3.2em}
+#msg{font-size:19px;line-height:1.4;font-weight:600;margin-top:4px}
+#why{font-size:16px;line-height:1.5;color:var(--mute);margin-top:8px;min-height:3em}
+#why:not(:empty)::before{content:'Why: ';font-weight:700;color:var(--ink)}
 .panel{margin-bottom:22px}
 .stack{display:flex;flex-direction:column;gap:6px;min-height:52px;border:1px dashed var(--line);border-radius:12px;padding:8px}
 .fr{font:14px/1.3 'JetBrains Mono',monospace;padding:9px 11px;border-radius:8px;background:var(--card);border:1px solid var(--line);overflow-wrap:anywhere}
@@ -142,7 +144,7 @@ td.n{color:var(--mute);white-space:nowrap;font-variant-numeric:tabular-nums}
  <section id="loop">
   <div class="stages"><span class="stg" id="sg-script"></span><span class="stg" id="sg-loop">Event loop</span><span class="stg" id="sg-done"></span></div>
   <svg id="ring" viewBox="0 0 400 400" role="img" aria-label="Event loop phases"></svg>
-  <div class="msgbox"><div id="count"></div><p id="msg" aria-live="polite"></p></div>
+  <div class="msgbox"><div id="count"></div><p id="msg" aria-live="polite"></p><p id="why"></p></div>
  </section>
 
  <section id="side">
@@ -262,35 +264,37 @@ function simulate(src,mode){
  let clock=0,seq=0,phase='script',micro=false,cur=null,pid=0;
  const lab=x=>({label:x.label,line:x.line});
  const curLn=()=>cur?lineOf(cur.pos):null,ln=c=>c&&c.fn?lineOf(c.fn.pos):curLn();
- const snap=(msg,hl)=>{if(steps.length>=2500)throw new Error('LIMIT');steps.push({msg,hl:hl||null,phase,micro,clock,line:cur?[lineOf(cur.pos),lineOf(cur.pos+cur.len-1)]:null,stack:[...S.stack],nt:S.nt.map(lab),mt:S.mt.map(lab),timers:[...S.timers].sort((a,b)=>a.due-b.due||a.seq-b.seq).map(t=>({label:t.label,due:t.due,line:t.line})),imm:S.imm.map(lab),io:S.io.map(x=>({label:x.label,due:x.due,line:x.line})),raf:S.raf.map(lab),out:[...S.out]})};
+ const snap=(msg,hl,why)=>{if(steps.length>=2500)throw new Error('LIMIT');steps.push({msg,why:why||'',hl:hl||null,phase,micro,clock,line:cur&&S.stack.length?[lineOf(cur.pos),lineOf(cur.pos+cur.len-1)]:null,stack:[...S.stack],nt:S.nt.map(lab),mt:S.mt.map(lab),timers:[...S.timers].sort((a,b)=>a.due-b.due||a.seq-b.seq).map(t=>({label:t.label,due:t.due,line:t.line})),imm:S.imm.map(lab),io:S.io.map(x=>({label:x.label,due:x.due,line:x.line})),raf:S.raf.map(lab),out:[...S.out]})};
  const short=s=>{s=String(s).replace(/\s+/g,' ').trim();return s.length>400?s.slice(0,398)+'…':s};
  const fnLabel=c=>!c?'(nothing)':c.res?(c.st==='fulfilled'?'resolve()':'reject()'):c.fn.name?c.fn.name+'()':short(c.fn.src);
- const mkP=st=>({p:true,id:++pid,state:st||'pending',re:[]});
+ const mkP=(st,from)=>({p:true,id:++pid,state:st||'pending',re:[],from:from||''});
  const isP=v=>!!v&&v.p===true;
- function settle(p,st){if(p.state!=='pending')return;p.state=st;const rs=p.re;p.re=[];rs.forEach(r=>enq(p,r));snap(`Promise #${p.id} ${st==='fulfilled'?'resolves':'rejects'}`+(rs.length?`, so ${rs.length===1?'the callback waiting on it moves':rs.length+' waiting callbacks move'} to the microtask queue`:''),rs.length?'mt':null)}
+ function settle(p,st){if(p.state!=='pending')return;p.state=st;const rs=p.re;p.re=[];rs.forEach(r=>enq(p,r));const who=p.from==='then'?' (the promise returned by .then)':p.from==='async'?' (the promise returned by the async function)':p.from==='new'?' (created with new Promise)':'';
+  snap(`Promise #${p.id}${who} ${st==='fulfilled'?'resolves':'rejects'}`+(rs.length?`, so ${rs.length===1?'the callback waiting on it moves':rs.length+' waiting callbacks move'} to the microtask queue`:''),rs.length?'mt':null,
+   rs.length?'Settling a promise never runs callbacks directly. It only moves the callbacks waiting on it into the microtask queue, behind any jobs already there.':p.from==='then'?'Every .then() returns a new promise, which resolves when its callback finishes. Nothing is chained onto this one, so nothing more happens.':p.from==='async'?'An async function always returns a promise, which resolves when the function reaches its end. Nothing awaits it here, so nothing more happens.':'Nothing is waiting on this promise, so nothing more is queued.')}
  function react(p,r){if(p.state==='pending')p.re.push(r);else enq(p,r)}
  function enq(p,r){const ok=p.state==='fulfilled';
   if(r.job){S.mt.push({label:r.job.label,line:r.job.line||curLn(),seq:++seq,run:r.job.run});return}
   const h=r.kind==='finally'?r.onF:(ok?r.onF:r.onR);
   const label=h?fnLabel(h):(ok?'pass value through .catch':'pass error through .then');
   S.mt.push({label,line:h?ln(h):curLn(),seq:++seq,run:()=>{
-   if(!h){S.stack.push(label);snap(`This ${ok?'fulfilled':'rejected'} promise has no matching handler here, so the result passes to the next link in the chain`,'stack');S.stack.pop();settle(r.child,p.state);return}
-   const v=callFn(h,[],fnLabel(h),`Microtask: the ${r.kind==='then'?'.then':'.'+r.kind} callback runs`);
+   if(!h){S.stack.push(label);snap(`This ${ok?'fulfilled':'rejected'} promise has no matching handler here, so the result passes to the next link in the chain`,'stack','A .then without a rejection handler, or a .catch on a fulfilled promise, still costs one microtask: it just passes the result along.');S.stack.pop();settle(r.child,p.state);return}
+   const v=callFn(h,[],fnLabel(h),`Microtask: the ${r.kind==='then'?'.then':'.'+r.kind} callback runs`,'It was the oldest job in the microtask queue. Microtasks run first in, first out, and each one runs to the end before the next starts.');
    if(r.kind==='finally'){resolveWith(r.child,mkP(p.state));return}
    resolveWith(r.child,v)}})}
- function resolveWith(p,v){if(isP(v)){S.mt.push({label:`adopt promise #${v.id}`,line:curLn(),seq:++seq,run:()=>{S.stack.push('adopt returned promise');snap(`A promise was returned, so promise #${p.id} spends an extra tick subscribing to promise #${v.id}`,'stack');S.stack.pop();react(v,{job:{label:`settle promise #${p.id}`,run:()=>settle(p,v.state)}})}})}else settle(p,'fulfilled')}
- function thenP(base,onF,onR,kind){const child=mkP();react(base,{onF,onR,kind,child});return child}
- function callFn(c,args,label,why){
+ function resolveWith(p,v){if(isP(v)){S.mt.push({label:`adopt promise #${v.id}`,line:curLn(),seq:++seq,run:()=>{S.stack.push('adopt returned promise');snap(`A promise was returned, so promise #${p.id} spends an extra tick subscribing to promise #${v.id}`,'stack','Returning a promise from a callback makes the outer promise follow it. That takes extra microtask ticks, which is why such chains finish later.');S.stack.pop();react(v,{job:{label:`settle promise #${p.id}`,run:()=>settle(p,v.state)}})}})}else settle(p,'fulfilled')}
+ function thenP(base,onF,onR,kind){const child=mkP('','then');react(base,{onF,onR,kind,child});return child}
+ function callFn(c,args,label,why,ex){
   if(!c||!(c.fn||c.res)){warn('A callback was missing or not recognised');return}
   const saved=cur;
-  if(c.res){S.stack.push(label);snap(why||`${label} is called`,'stack');S.stack.pop();settle(c.res,c.st);cur=saved;return}
+  if(c.res){S.stack.push(label);snap(why||`${label} is called`,'stack',ex||'Calling resolve settles the promise. Any callbacks waiting on it move to the microtask queue.');S.stack.pop();settle(c.res,c.st);cur=saved;return}
   const f=c.fn,env=Object.create(c.env);f.params.forEach((p,i)=>env[p]=args[i]);
   for(const s of f.body)if(s.k==='decl')env[s.name]={fn:s.fn,env};
-  const ctx={label,async:f.async,promise:f.async?mkP():null};
-  S.stack.push(label);snap(why||`${label} is called and goes on the call stack`,'stack');
+  const ctx={label,async:f.async,promise:f.async?mkP('','async'):null};
+  S.stack.push(label);cur={pos:f.pos,len:f.src.length};snap(why||`${label} is called and goes on the call stack`,'stack',ex||(f.async?'An async function starts running right away, synchronously, until it reaches its first await.':'A normal function call runs immediately and finishes before the next line runs.'));
   const r=execBody(f.body,0,env,ctx);
   S.stack.pop();cur=saved;
-  if(f.async&&r.susp)snap(`${label} is paused at await. It leaves the call stack and returns pending promise #${ctx.promise.id}`,'stack');
+  if(f.async&&r.susp)snap(`${label} is paused at await. It leaves the call stack and returns pending promise #${ctx.promise.id}`,'stack','Control goes back to the code that called it, which carries on with its next line. The rest of the async function waits in the microtask queue.');
   return f.async?ctx.promise:r.val}
  function finish(ctx,v){if(ctx.async){if(isP(v))resolveWith(ctx.promise,v);else settle(ctx.promise,'fulfilled')}}
  function execBody(b,i,env,ctx){
@@ -301,14 +305,16 @@ function simulate(src,mode){
     const v=evalE(e.e,env);cur=s;
     const p=isP(v)?v:mkP('fulfilled');const label=ctx.label,at=i;
     if(s.k==='assign')env[s.name]=undefined;
-    react(p,{job:{label:`resume ${label}`,line:lineOf((b[at+1]||s).pos),run:()=>{S.stack.push(label);cur=b[at];snap(`${label} resumes after the await`,'stack');const r=execBody(b,at+1,env,ctx);S.stack.pop()}}});
-    snap(p.state==='pending'?`await pauses ${label} until promise #${p.id} settles`:`await pauses ${label}. The value is already settled, so the rest of the function goes to the microtask queue`,p.state==='pending'?'stack':'mt');
+    react(p,{job:{label:`resume ${label}`,line:lineOf((b[at+1]||s).pos),run:()=>{const sv=cur;S.stack.push(label);cur=b[at];snap(`${label} resumes after the await`,'stack','Its turn in the microtask queue came, so the function continues from the line after await, with the same local variables as before.');const r=execBody(b,at+1,env,ctx);S.stack.pop();cur=sv}}});
+    snap(p.state==='pending'?`await pauses ${label} until promise #${p.id} settles`:`await pauses ${label}. The value is already settled, so the rest of the function goes to the microtask queue`,p.state==='pending'?'stack':'mt',p.state==='pending'?'The rest of the function is attached to that promise. It moves to the microtask queue only when the promise settles.':'await always pauses, even for a value that is not a promise, such as null. The code after it never runs in the same go.');
     return {susp:true}}
    const v=evalE(e,env);
    if(s.k==='assign')env[s.name]=v;
    if(s.ret){finish(ctx,v);return {val:v}}}
   finish(ctx);return {val:undefined}}
+ const RUNEX={nt:'The nextTick queue is always emptied first whenever the call stack becomes empty.',mt:'It was the oldest job in the microtask queue. Microtasks run first in, first out.',imm:'The check phase runs every setImmediate callback that was queued before the phase started.',raf:'The render step runs the frame callbacks that were requested before this frame started.'};
  const RUN={nt:'nextTick queue: the callback runs',mt:'Microtask: the queueMicrotask callback runs',imm:'Check phase: the setImmediate callback runs',raf:'Render step: the requestAnimationFrame callback runs before paint'};
+ const QEX={nt:'Node runs every nextTick callback as soon as the current callback ends, ahead of promise callbacks.',mt:'It joins the same queue as promise callbacks and runs in order with them, before any timer.',imm:'setImmediate callbacks run in the check phase, which comes right after poll in every loop iteration.',raf:'The browser calls these just before it paints the next frame, roughly every 16 ms.'};
  const QMSG={nt:'process.nextTick queues the callback. It runs as soon as the current callback ends, before any promise callbacks',mt:'queueMicrotask puts the callback in the microtask queue',imm:'setImmediate queues the callback for the check phase, right after poll',raf:'requestAnimationFrame saves the callback for the next frame, just before paint'};
  const fmt=(a,env)=>a.k==='lit'?String(a.v):a.k==='ref'?(['string','number','boolean'].includes(typeof env[a.name])?String(env[a.name]):a.name):a.src;
  function evalE(e,env){if(!e)return;
@@ -318,54 +324,54 @@ function simulate(src,mode){
   case 'fn':return {fn:e.fn,env};
   case 'resolved':return mkP('fulfilled');
   case 'rejected':return mkP('rejected');
-  case 'newp':{const p=mkP();callFn(evalE(e.fn,env),[{res:p,st:'fulfilled'},{res:p,st:'rejected'}],'Promise executor','new Promise runs its executor function right away, synchronously');return p}
+  case 'newp':{const p=mkP('','new');callFn(evalE(e.fn,env),[{res:p,st:'fulfilled'},{res:p,st:'rejected'}],'Promise executor','new Promise runs its executor function right away','The function passed to new Promise is called immediately, before new Promise even returns. Only the .then callbacks wait.');return p}
   case 'then':{const b=evalE(e.base,env);if(!isP(b)){warn(`.${e.kind}() was called on something that isn't a promise here`);return}
    const a=e.args.map(x=>evalE(x,env));const ch=e.kind==='catch'?thenP(b,null,a[0],'catch'):thenP(b,a[0],a[1],e.kind);
-   snap(b.state==='pending'?`.${e.kind}() attaches a callback to promise #${b.id}. It waits there until that promise settles`:`.${e.kind}() on promise #${b.id}, which is already settled, so a job goes straight into the microtask queue`,b.state==='pending'?null:'mt');return ch}
-  case 'log':{const t=e.args.map(a=>fmt(a,env)).join(' ');S.stack.push('console.log');S.out.push(t);snap(`console.log prints ${t}`,'out');S.stack.pop();return}
-  case 'timer':{const c=evalE(e.fn,env);const d=Number(evalE(e.delay,env))||0;if(e.interval)warn('setInterval is shown firing once');const due=clock+(node?Math.max(1,d):Math.max(0,d));S.timers.push({label:fnLabel(c),line:ln(c),due,seq:++seq,c});snap(`setTimeout hands the callback to the timer system. It's ready at ${due} ms${node&&d<1?' (Node treats 0 as 1 ms)':''}`,'timers');return seq}
+   snap(b.state==='pending'?`.${e.kind}() attaches a callback to promise #${b.id}. It waits there until that promise settles`:`.${e.kind}() on promise #${b.id}, which is already settled, so a job goes straight into the microtask queue`,b.state==='pending'?null:'mt',b.state==='pending'?'The callback is stored on the promise, not in any queue yet.':'Promise callbacks never run immediately, even when the promise is already resolved. They wait until the current code finishes, but they still run before any timer.');return ch}
+  case 'log':{const t=e.args.map(a=>fmt(a,env)).join(' ');S.stack.push('console.log');S.out.push(t);snap(`console.log prints ${t}`,'out','console.log is synchronous, so the output appears right now, in the middle of whatever code is running.');S.stack.pop();return}
+  case 'timer':{const c=evalE(e.fn,env);const d=Number(evalE(e.delay,env))||0;if(e.interval)warn('setInterval is shown firing once');const due=clock+(node?Math.max(1,d):Math.max(0,d));S.timers.push({label:fnLabel(c),line:ln(c),due,seq:++seq,c});snap(`setTimeout hands the callback to the timer system. It's ready at ${due} ms${node&&d<1?' (Node treats 0 as 1 ms)':''}`,'timers','A timer callback never runs during the current code, even with a 0 ms delay. It waits until the call stack is empty, every microtask has run, and the loop reaches the timers.');return seq}
   case 'q':{if(node&&e.q==='raf'||!node&&(e.q==='imm'||e.q==='nt')){warn(`${e.api} doesn't exist in ${node?'Node':'browsers'}. Switch the runtime to see it`);return}
-   const c=evalE(e.fn,env),label=fnLabel(c);S[e.q].push({label,line:ln(c),seq:++seq,run:()=>callFn(c,[],label,RUN[e.q])});snap(QMSG[e.q],e.q);return}
-  case 'io':{if(!node){warn('fs.readFile only exists in Node');return}const c=evalE(e.fn,env),label=fnLabel(c);S.io.push({label,line:ln(c),due:clock+5,seq:++seq,run:()=>callFn(c,[],label,'Poll phase: the file read finished, so its callback runs')});snap('fs.readFile starts reading in the background. Its callback waits for the poll phase once the read is done (about 5 ms here)','io');return}
-  case 'fetch':{const p=mkP();S.io.push({label:`response for promise #${p.id}`,line:curLn(),due:clock+20,seq:++seq,run:()=>{S.stack.push('network response');snap(node?'Poll phase: the response arrived':'Task: the network response arrived','stack');S.stack.pop();settle(p,'fulfilled')}});snap(`fetch starts a request and returns pending promise #${p.id}. The response arrives in about 20 ms here`,'io');return p}
+   const c=evalE(e.fn,env),label=fnLabel(c);S[e.q].push({label,line:ln(c),seq:++seq,run:()=>callFn(c,[],label,RUN[e.q],RUNEX[e.q])});snap(QMSG[e.q],e.q,QEX[e.q]);return}
+  case 'io':{if(!node){warn('fs.readFile only exists in Node');return}const c=evalE(e.fn,env),label=fnLabel(c);S.io.push({label,line:ln(c),due:clock+5,seq:++seq,run:()=>callFn(c,[],label,'Poll phase: the file read finished, so its callback runs','Finished I/O work has its callback run in the poll phase. Anything it schedules follows the usual rules from here.')});snap('fs.readFile starts reading in the background. Its callback waits for the poll phase once the read is done (about 5 ms here)','io','The file is read outside JavaScript, so your code keeps running. Only the callback comes back through the event loop.');return}
+  case 'fetch':{const p=mkP();S.io.push({label:`response for promise #${p.id}`,line:curLn(),due:clock+20,seq:++seq,run:()=>{S.stack.push('network response');snap(node?'Poll phase: the response arrived':'Task: the network response arrived','stack','The request ran outside JavaScript. Its arrival resolves the promise fetch returned.');S.stack.pop();settle(p,'fulfilled')}});snap(`fetch starts a request and returns pending promise #${p.id}. The response arrives in about 20 ms here`,'io','The network request happens outside JavaScript, so your code keeps running. The promise resolves when the response comes back.');return p}
   case 'call':{const c=evalE(e.callee,env);if(!c)return;if(!c.fn&&!c.res){warn(`Can't call ${short(e.callee.src)} here`);return}return callFn(c,e.args.map(a=>evalE(a,env)),fnLabel(c),null)}
   case 'await':warn('await only works as its own statement or in const x = await …');return;
   default:warn(`Skipped: ${short(e.src||'')}`);return}}
  const drain=()=>{if(!S.nt.length&&!S.mt.length)return;micro=true;
-  snap(node?'The call stack is empty, so Node empties the nextTick queue, then the microtask queue':'The call stack is empty, so the microtask queue is emptied before anything else','mt');
+  snap(node?'The call stack is empty, so Node empties the nextTick queue, then the microtask queue':'The call stack is empty, so the microtask queue is emptied before anything else','mt','Microtasks always run as soon as the call stack empties, before the event loop moves on. New microtasks added while this happens also run now. That is why a promise callback queued inside a timer runs before the next timer.');
   while(S.nt.length||S.mt.length){while(S.nt.length)S.nt.shift().run();while(S.mt.length)S.mt.shift().run()}
   micro=false};
  function nodeLoop(){clock=Math.max(clock,1);let it=0;if(S.imm.length&&S.timers.some(t=>t.due<=1))warn('setTimeout(…, 0) and setImmediate were both queued from the main file. Real Node may run them in either order; this shows the timer first');const any=()=>S.timers.length||S.imm.length||S.io.length;
   while(any()&&it++<300){
    phase='timers';const due=S.timers.filter(t=>t.due<=clock).sort((a,b)=>a.due-b.due||a.seq-b.seq);
-   snap(due.length?`Timers phase at ${clock} ms: ${due.length} timer${due.length>1?'s are':' is'} due`:`Timers phase at ${clock} ms: nothing is due yet`,'timers');
-   for(const t of due){S.timers.splice(S.timers.indexOf(t),1);callFn(t.c,[],t.label,`Timers phase: the callback due at ${t.due} ms runs`);drain()}
-   phase='pending';snap('Pending callbacks phase: some deferred system callbacks would run here. None in this snippet');
+   snap(due.length?`Timers phase at ${clock} ms: ${due.length} timer${due.length>1?'s are':' is'} due`:`Timers phase at ${clock} ms: nothing is due yet`,'timers',due.length?'Each loop iteration starts by checking timers. Timers whose time has passed run oldest first, one at a time.':'No timer has reached its time yet, so Node moves on to the next phase.');
+   for(const t of due){S.timers.splice(S.timers.indexOf(t),1);callFn(t.c,[],t.label,`Timers phase: the callback due at ${t.due} ms runs`,'Its delay has passed. It runs to the end, then Node empties the nextTick and microtask queues before the next timer.');drain()}
+   phase='pending';snap('Pending callbacks phase: some deferred system callbacks would run here. None in this snippet',null,'This phase handles a few kinds of system errors left over from the last iteration. Ordinary code rarely puts anything here.');
    phase='poll';let ready=S.io.filter(x=>x.due<=clock);
    if(!ready.length&&!S.imm.length){const nx=[...S.timers.map(t=>t.due),...S.io.map(x=>x.due)];
-    if(nx.length){clock=Math.max(clock,Math.min(...nx));snap(`Poll phase: nothing is ready and no setImmediate is waiting, so Node waits here until ${clock} ms`,'io');ready=S.io.filter(x=>x.due<=clock)}
-    else snap('Poll phase: nothing left to wait for');}
-   else snap(ready.length?`Poll phase: ${ready.length} I/O callback${ready.length>1?'s are':' is'} ready`:'Poll phase: a setImmediate is waiting, so Node doesn\'t wait for I/O','io');
+    if(nx.length){clock=Math.max(clock,Math.min(...nx));snap(`Poll phase: nothing is ready and no setImmediate is waiting, so Node waits here until ${clock} ms`,'io','When there is nothing to do, Node sleeps in the poll phase until the next timer or I/O event is due.');ready=S.io.filter(x=>x.due<=clock)}
+    else snap('Poll phase: nothing left to wait for',null,'Poll is where Node waits for I/O such as files and the network. Nothing is pending here.');}
+   else snap(ready.length?`Poll phase: ${ready.length} I/O callback${ready.length>1?'s are':' is'} ready`:'Poll phase: a setImmediate is waiting, so Node doesn\'t wait for I/O','io',ready.length?'Finished I/O work, such as a file read, has its callback run here.':'Node never sleeps in poll while setImmediate callbacks are waiting. It goes straight on to the check phase.');
    for(const x of ready.sort((a,b)=>a.due-b.due||a.seq-b.seq)){S.io.splice(S.io.indexOf(x),1);x.run();drain()}
-   phase='check';const n=S.imm.length;snap(n?`Check phase: ${n} setImmediate callback${n>1?'s':''} to run`:'Check phase: no setImmediate callbacks','imm');
+   phase='check';const n=S.imm.length;snap(n?`Check phase: ${n} setImmediate callback${n>1?'s':''} to run`:'Check phase: no setImmediate callbacks','imm','The check phase comes right after poll. It exists so setImmediate callbacks run straight after I/O.');
    for(let k=0;k<n;k++){S.imm.shift().run();drain()}
-   phase='close';snap('Close callbacks phase: nothing is closing');}}
+   phase='close';snap('Close callbacks phase: nothing is closing',null,'Close events, such as a socket closing, are handled here. Then the loop starts again from timers if work is left.');}}
  function webLoop(){let nf=16,it=0;
   while(it++<500){
    const ready=[...S.timers.filter(t=>t.due<=clock).map(t=>({t,q:'timers'})),...S.io.filter(x=>x.due<=clock).map(t=>({t,q:'io'}))].sort((a,b)=>a.t.due-b.t.due||a.t.seq-b.t.seq);
    let did=false;
-   if(ready.length){const {t,q}=ready[0];S[q].splice(S[q].indexOf(t),1);phase='task';if(q==='timers')callFn(t.c,[],t.label,`Task: the timer callback (ready at ${t.due} ms) runs`);else t.run();drain();did=true}
-   if(S.raf.length&&clock>=nf){phase='render';const n=S.raf.length;snap(`Frame at ${clock} ms: the render step runs ${n} requestAnimationFrame callback${n>1?'s':''}`,'raf');for(let k=0;k<n;k++){S.raf.shift().run();drain()}phase='render';snap('Style, layout and paint happen now');while(nf<=clock)nf+=16;did=true}
-   if(!did){const c=[...S.timers.map(t=>t.due),...S.io.map(x=>x.due)];if(S.raf.length)c.push(nf);if(!c.length)break;clock=Math.max(clock,Math.min(...c));phase='idle';snap(`Nothing is ready. The browser idles until ${clock} ms`)}}}
+   if(ready.length){const {t,q}=ready[0];S[q].splice(S[q].indexOf(t),1);phase='task';if(q==='timers')callFn(t.c,[],t.label,`Task: the timer callback (ready at ${t.due} ms) runs`,'The browser runs one task at a time. After it finishes, the whole microtask queue empties before the next task or frame.');else t.run();drain();did=true}
+   if(S.raf.length&&clock>=nf){phase='render';const n=S.raf.length;snap(`Frame at ${clock} ms: the render step runs ${n} requestAnimationFrame callback${n>1?'s':''}`,'raf','About every 16 ms the browser may render a frame. Animation frame callbacks run just before it paints.');for(let k=0;k<n;k++){S.raf.shift().run();drain()}phase='render';snap('Style, layout and paint happen now',null,'The browser updates the screen. No JavaScript runs during this step.');while(nf<=clock)nf+=16;did=true}
+   if(!did){const c=[...S.timers.map(t=>t.due),...S.io.map(x=>x.due)];if(S.raf.length)c.push(nf);if(!c.length)break;clock=Math.max(clock,Math.min(...c));phase='idle';snap(`Nothing is ready. The browser idles until ${clock} ms`,null,'With no task ready and no frame due, the browser waits for the next timer or event.')}}}
  try{
   const top={};for(const s of prog)if(s.k==='decl')top[s.name]={fn:s.fn,env:top};
   const main=node?'main module':'script';
-  S.stack.push(main);snap(node?'Node runs the whole file first, top to bottom, as one piece of synchronous work':'The browser runs the script as its first task, top to bottom','stack');
+  S.stack.push(main);snap(node?'Node runs the whole file first, top to bottom, as one piece of synchronous work':'The browser runs the script as its first task, top to bottom','stack','Nothing from any queue can run until this finishes and the call stack is empty.');
   execBody(prog,0,top,{label:main,async:false});
-  S.stack.pop();cur=null;snap('The script has finished and the call stack is empty','stack');
+  S.stack.pop();cur=null;snap('The script has finished and the call stack is empty','stack','Now the event loop takes over. The microtask queue always goes first.');
   drain();
   if(node)nodeLoop();else webLoop();
-  cur=null;phase='done';snap(node?'No timers, I/O or setImmediate callbacks are left, so Node exits':'Every queue is empty. The page sits idle until the next event');
+  cur=null;phase='done';snap(node?'No timers, I/O or setImmediate callbacks are left, so Node exits':'Every queue is empty. The page sits idle until the next event',null,node?'Node keeps the process alive only while something is still scheduled.':'A page never exits. The loop waits for clicks, network responses or timers.');
  }catch(err){warns.push(err.message==='LIMIT'?'Stopped after 2,500 steps':'Simulator error: '+err.message)}
  return {steps,warns,out:S.out}}
 return {simulate};
@@ -484,7 +490,7 @@ function render(){
  const s=sim.steps[st.i];
  if(!s){$('msg').textContent='Nothing to run yet. Type some code on the left.';$('count').textContent='';return}
  $('count').textContent=`Step ${st.i+1} of ${n} · ${s.clock} ms`;
- $('msg').textContent=s.msg;
+ $('msg').textContent=s.msg;$('why').textContent=s.why||'';
  svg.querySelectorAll('.on').forEach(e=>e.classList.remove('on'));
  const lit=id=>{const e=$(id);if(e)e.classList.add('on')};
  if(node){lit('ph-'+s.phase);if(s.micro)lit('ctr')}
