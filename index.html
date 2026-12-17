@@ -20,7 +20,7 @@ h1{font-size:clamp(32px,4vw,44px);line-height:1.05;margin:0 0 6px;font-weight:80
 h2{font-size:17px;margin:0 0 8px;font-weight:800}
 p{margin:0}
 .sub{color:var(--mute);max-width:70ch}
-.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:16px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:14px}
 button,select{font:inherit;font-size:16px;min-height:44px;padding:0 14px;border-radius:9px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
 button:disabled{opacity:.45;cursor:default}
 button:focus-visible,select:focus-visible,textarea:focus-visible,input:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
@@ -88,7 +88,7 @@ svg{display:block;width:100%;max-width:520px;margin:4px auto 0;height:auto}
 .rl div{border-top:3px solid var(--ink);padding-top:10px}
 .rl h3{margin:0 0 4px;font-size:16px}
 .rl p{color:var(--mute);font-size:15px}
-.tabs{display:flex;gap:2px;margin-top:16px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.tabs{display:flex;gap:2px;margin-top:0;border-bottom:1px solid var(--line);flex-wrap:wrap}
 .tabs button{border:0;border-radius:9px 9px 0 0;background:transparent;font-weight:700;color:var(--mute);border-bottom:3px solid transparent;margin-bottom:-1px}
 .tabs button[aria-selected=true]{color:var(--ink);border-bottom-color:var(--ink)}
 body.real .simonly{display:none!important}
@@ -114,8 +114,6 @@ td.n{color:var(--mute);white-space:nowrap;font-variant-numeric:tabular-nums}
 <body>
 <header class="band">
  <div class="wrap">
-  <h1>Event loop visualizer</h1>
-  <p class="sub">Pick a snippet or type your own, then step through it. Watch each callback move from the code to a queue, onto the call stack, and into the console.</p>
   <div class="tabs" role="tablist" aria-label="View"><button id="tab-sim" role="tab" type="button">Simulation</button><button id="tab-real" role="tab" type="button">Real engine</button></div>
   <div class="bar">
    <select id="preset" aria-label="Example snippet"></select>
